@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "chatgptcontroller",
+  "version": "${version}",
+  "name": "ChatGPT Controller",
+  "description": "A localhost-only control bridge for your Minecraft client.",
+  "authors": ["Zackiboy"],
+  "environment": "client",
+  "entrypoints": { "client": ["dev.zackiboy.controller.ChatGPTControllerClient"] },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
