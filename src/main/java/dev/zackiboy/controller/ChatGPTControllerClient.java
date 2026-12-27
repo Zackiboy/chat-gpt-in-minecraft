@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.ItemStack;
@@ -39,11 +40,15 @@ public class ChatGPTControllerClient implements ClientModInitializer {
     private static volatile String statusJson = "{\"inWorld\":false}";
     private final Set<String> heldKeys = new HashSet<>();
     private int holdTicksRemaining;
+    private BlockPos breakingPos;
+    private Direction breakingFace;
+    private int breakingTicksRemaining;
 
     @Override
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             tickHeldKeys(client);
+            tickBlockBreaking(client);
 
             JsonObject action;
             while ((action = ACTIONS.poll()) != null) {
@@ -197,6 +202,26 @@ public class ChatGPTControllerClient implements ClientModInitializer {
         ).contains(action);
     }
 
+    private void tickBlockBreaking(Minecraft client) {
+        if (breakingTicksRemaining <= 0 || breakingPos == null || client.gameMode == null) return;
+        client.gameMode.continueDestroyBlock(breakingPos, breakingFace);
+        breakingTicksRemaining--;
+        if (breakingTicksRemaining == 0) {
+            client.gameMode.stopDestroyBlock();
+            breakingPos = null;
+            breakingFace = null;
+        }
+    }
+
+    private void startBlockBreaking(Minecraft client, int ticks) {
+        releaseHeldKeys(client);
+        if (client.gameMode == null || !(client.hitResult instanceof BlockHitResult hit)) return;
+        breakingPos = hit.getBlockPos();
+        breakingFace = hit.getDirection();
+        breakingTicksRemaining = Math.max(1, Math.min(MAX_HOLD_TICKS, ticks));
+        client.gameMode.startDestroyBlock(breakingPos, breakingFace);
+    }
+
     private void tickHeldKeys(Minecraft client) {
         if (holdTicksRemaining > 0) {
             holdTicksRemaining--;
@@ -273,8 +298,7 @@ public class ChatGPTControllerClient implements ClientModInitializer {
                 booleanValue(payload, "down", true) ? Set.of("sneak") : Set.of(), intValue(payload, "ticks", 20));
             case "sprint" -> startHolding(client,
                 booleanValue(payload, "down", true) ? Set.of("sprint") : Set.of(), intValue(payload, "ticks", 20));
-            case "break" -> startHolding(client, Set.of("attack"), intValue(payload, "ticks", 40));
-            case "attack" -> startHolding(client, Set.of("attack"), 1);
+            case "break" -> startBlockBreaking(client, intValue(payload, "ticks", 40));
             case "place", "use_item", "interact" ->
                 startHolding(client, Set.of("use"), intValue(payload, "ticks", 1));
             case "drop" -> startHolding(client, Set.of("drop"), 1);
