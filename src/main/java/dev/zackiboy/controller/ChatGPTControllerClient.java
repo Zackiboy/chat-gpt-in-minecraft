@@ -308,10 +308,7 @@ public class ChatGPTControllerClient implements ClientModInitializer {
             case "break" -> startBlockBreaking(client, intValue(payload, "ticks", 40));
             case "place", "use_item", "interact" ->
                 startHolding(client, Set.of("use"), intValue(payload, "ticks", 1));
-            case "drop" -> {
-                releaseHeldKeys(client);
-                client.player.dropSelectedItem(false);
-            }
+            case "drop" -> startHolding(client, Set.of("drop"), 1);
             case "swap_offhand" -> startHolding(client, Set.of("swap_offhand"), 1);
             case "inventory" -> {
                 releaseHeldKeys(client);
