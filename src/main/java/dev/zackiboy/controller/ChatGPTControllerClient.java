@@ -45,7 +45,7 @@ public class ChatGPTControllerClient implements ClientModInitializer {
             return;
         }
 
-        String dimension = client.level.dimension().location().toString();
+        String dimension = client.level.dimension().toString();
         statusJson = String.format(
             Locale.ROOT,
             "{\"inWorld\":true,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"health\":%.1f,\"dimension\":\"%s\"}",
