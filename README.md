@@ -21,3 +21,6 @@ Change the token in ChatGPTControllerClient.java before using this outside a loc
 
 
 Build workflow configured in GitHub Actions.
+
+
+Build configuration updated for the remapping Loom plugin used by Minecraft 1.21.11.
