@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -241,6 +242,12 @@ public class ChatGPTControllerClient implements ClientModInitializer {
     }
 
     private void releaseHeldKeys(Minecraft client) {
+        if (breakingTicksRemaining > 0 && client.gameMode != null) {
+            client.gameMode.stopDestroyBlock();
+        }
+        breakingTicksRemaining = 0;
+        breakingPos = null;
+        breakingFace = null;
         for (String key : heldKeys) {
             setKey(client, key, false);
         }
@@ -257,7 +264,6 @@ public class ChatGPTControllerClient implements ClientModInitializer {
             case "jump" -> client.options.keyJump;
             case "sneak" -> client.options.keyShift;
             case "sprint" -> client.options.keySprint;
-            case "attack" -> client.options.keyAttack;
             case "use" -> client.options.keyUse;
             case "drop" -> client.options.keyDrop;
             case "inventory" -> client.options.keyInventory;
@@ -286,6 +292,7 @@ public class ChatGPTControllerClient implements ClientModInitializer {
                 }
                 if (booleanValue(payload, "sprint", false)) keys.add("sprint");
                 if (booleanValue(payload, "sneak", false)) keys.add("sneak");
+                if (booleanValue(payload, "jump", false)) keys.add("jump");
                 if (keys.isEmpty()) {
                     releaseHeldKeys(client);
                 } else {
@@ -301,9 +308,16 @@ public class ChatGPTControllerClient implements ClientModInitializer {
             case "break" -> startBlockBreaking(client, intValue(payload, "ticks", 40));
             case "place", "use_item", "interact" ->
                 startHolding(client, Set.of("use"), intValue(payload, "ticks", 1));
-            case "drop" -> startHolding(client, Set.of("drop"), 1);
+            case "drop" -> {
+                releaseHeldKeys(client);
+                client.player.dropSelectedItem(false);
+            }
             case "swap_offhand" -> startHolding(client, Set.of("swap_offhand"), 1);
-            case "inventory" -> startHolding(client, Set.of("inventory"), 1);
+            case "inventory" -> {
+                releaseHeldKeys(client);
+                if (client.screen == null) client.setScreen(new InventoryScreen(client.player));
+                else client.setScreen(null);
+            }
             case "close_screen" -> {
                 releaseHeldKeys(client);
                 client.player.closeContainer();
