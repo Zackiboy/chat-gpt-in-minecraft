@@ -15,49 +15,93 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class ChatGPTControllerClient implements ClientModInitializer {
     private static final ConcurrentLinkedQueue<String> COMMANDS = new ConcurrentLinkedQueue<>();
-    private static final String TOKEN = "change-this-local-token";
-    private static volatile String lastResult = "Bridge starting";
+    private static final String TOKEN = System.getProperty(
+        "chatgptcontroller.token",
+        "change-this-local-token"
+    );
+
+    // Written only on the Minecraft client tick; read by the HTTP server thread.
+    private static volatile String statusJson = "{\"inWorld\":false}";
 
     @Override
     public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            updateStatus(client);
+
             String command;
-            while ((command = COMMANDS.poll()) != null) execute(client, command);
+            while ((command = COMMANDS.poll()) != null) {
+                execute(client, command);
+            }
         });
+
         Thread serverThread = new Thread(this::startServer, "ChatGPT-Controller-HTTP");
         serverThread.setDaemon(true);
         serverThread.start();
     }
 
+    private void updateStatus(Minecraft client) {
+        if (client.player == null || client.level == null) {
+            statusJson = "{\"inWorld\":false}";
+            return;
+        }
+
+        String dimension = client.level.dimension().location().toString();
+        statusJson = String.format(
+            Locale.ROOT,
+            "{\"inWorld\":true,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"health\":%.1f,\"dimension\":\"%s\"}",
+            client.player.getX(),
+            client.player.getY(),
+            client.player.getZ(),
+            client.player.getHealth(),
+            jsonEscape(dimension)
+        );
+    }
+
     private void startServer() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8765), 0);
+
             server.createContext("/status", exchange -> {
-                if (!authorized(exchange)) { respond(exchange, 401, "Unauthorized"); return; }
-                Minecraft mc = Minecraft.getInstance();
-                String body = mc.player == null ? "{\\"inWorld\\":false}" :
-                    String.format(Locale.ROOT,
-                        "{\\"inWorld\\":true,\\"x\\":%.2f,\\"y\\":%.2f,\\"z\\":%.2f,\\"health\\":%.1f,\\"dimension\\":\\"%s\\"}",
-                        mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                        mc.player.getHealth(), mc.level.dimension().location());
-                respond(exchange, 200, body);
+                if (!authorized(exchange)) {
+                    respond(exchange, 401, "{\"error\":\"Unauthorized\"}");
+                    return;
+                }
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    respond(exchange, 405, "{\"error\":\"GET required\"}");
+                    return;
+                }
+                respond(exchange, 200, statusJson);
             });
+
             server.createContext("/command", exchange -> {
-                if (!authorized(exchange)) { respond(exchange, 401, "Unauthorized"); return; }
+                if (!authorized(exchange)) {
+                    respond(exchange, 401, "{\"error\":\"Unauthorized\"}");
+                    return;
+                }
                 if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    respond(exchange, 405, "POST required"); return;
+                    respond(exchange, 405, "{\"error\":\"POST required\"}");
+                    return;
                 }
-                String command = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8).trim();
+
+                String command = new String(
+                    exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8
+                ).trim();
+
                 if (!command.matches("(forward|back|left|right|jump|stop)")) {
-                    respond(exchange, 400, "Allowed: forward, back, left, right, jump, stop"); return;
+                    respond(exchange, 400,
+                        "{\"error\":\"Allowed commands: forward, back, left, right, jump, stop\"}");
+                    return;
                 }
+
                 COMMANDS.offer(command);
-                respond(exchange, 202, "Queued: " + command);
+                respond(exchange, 202, "{\"queued\":\"" + command + "\"}");
             });
+
             server.start();
-            lastResult = "Listening on 127.0.0.1:8765";
-        } catch (IOException e) {
-            lastResult = "Bridge failed: " + e.getMessage();
+        } catch (IOException exception) {
+            System.err.println("[ChatGPT Controller] Could not start local HTTP server: "
+                + exception.getMessage());
         }
     }
 
@@ -68,24 +112,52 @@ public class ChatGPTControllerClient implements ClientModInitializer {
     private void respond(HttpExchange exchange, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "null");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.sendResponseHeaders(status, bytes.length);
-        try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        try (var output = exchange.getResponseBody()) {
+            output.write(bytes);
+        }
     }
 
-    private void execute(Minecraft mc, String command) {
-        if (mc.player == null) return;
-        Vec3 look = mc.player.getLookAngle();
-        Vec3 flat = new Vec3(look.x, 0, look.z).normalize();
-        Vec3 side = new Vec3(-flat.z, 0, flat.x);
+    private String jsonEscape(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private void execute(Minecraft client, String command) {
+        if (client.player == null) {
+            return;
+        }
+
+        Vec3 look = client.player.getLookAngle();
+        Vec3 flatLook = new Vec3(look.x, 0.0, look.z);
+        if (flatLook.lengthSqr() > 1.0E-6) {
+            flatLook = flatLook.normalize();
+        }
+        Vec3 side = new Vec3(-flatLook.z, 0.0, flatLook.x);
         double speed = 0.12;
+
         switch (command) {
-            case "forward" -> mc.player.setDeltaMovement(mc.player.getDeltaMovement().add(flat.scale(speed)));
-            case "back" -> mc.player.setDeltaMovement(mc.player.getDeltaMovement().subtract(flat.scale(speed)));
-            case "left" -> mc.player.setDeltaMovement(mc.player.getDeltaMovement().subtract(side.scale(speed)));
-            case "right" -> mc.player.setDeltaMovement(mc.player.getDeltaMovement().add(side.scale(speed)));
-            case "jump" -> { if (mc.player.onGround()) mc.player.jumpFromGround(); }
-            case "stop" -> mc.player.setDeltaMovement(0, mc.player.getDeltaMovement().y, 0);
+            case "forward" ->
+                client.player.setDeltaMovement(client.player.getDeltaMovement().add(flatLook.scale(speed)));
+            case "back" ->
+                client.player.setDeltaMovement(client.player.getDeltaMovement().subtract(flatLook.scale(speed)));
+            case "left" ->
+                client.player.setDeltaMovement(client.player.getDeltaMovement().subtract(side.scale(speed)));
+            case "right" ->
+                client.player.setDeltaMovement(client.player.getDeltaMovement().add(side.scale(speed)));
+            case "jump" -> {
+                if (client.player.onGround()) {
+                    client.player.jumpFromGround();
+                }
+            }
+            case "stop" -> client.player.setDeltaMovement(
+                0.0,
+                client.player.getDeltaMovement().y,
+                0.0
+            );
+            default -> {
+                // Commands are validated by the HTTP endpoint before being queued.
+            }
         }
     }
 }
