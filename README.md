@@ -18,3 +18,6 @@ The mod binds only to 127.0.0.1:8765. Send the header `X-Controller-Token: chang
 - `POST /command` — body must be one of: forward, back, left, right, jump, stop.
 
 Change the token in ChatGPTControllerClient.java before using this outside a local test. This proof of concept does not connect directly to ChatGPT; a separate trusted relay is required. It is not yet a full autonomous player.
+
+
+Build workflow configured in GitHub Actions.
